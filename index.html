@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Transcript</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #ffffff;
+      color: #111111;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      border-bottom: 1px solid #e5e5e5;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #bbb;
+      transition: background 0.3s;
+    }
+
+    .dot.active {
+      background: #ef4444;
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+
+    h1 {
+      font-size: 15px;
+      font-weight: 600;
+      color: #111111;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-ghost {
+      font-size: 13px;
+      padding: 6px 14px;
+      border-radius: 8px;
+      border: 1px solid #d4d4d4;
+      background: transparent;
+      color: #555;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .btn-ghost:hover { background: #f5f5f5; color: #111; }
+    .btn-ghost.danger { color: #ef4444; }
+    .btn-ghost.danger:hover { background: #fff0f0; }
+
+    main {
+      flex: 1;
+      overflow-y: auto;
+      padding: 40px 24px;
+      max-width: 760px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 240px;
+      gap: 12px;
+      color: #555;
+    }
+
+    .empty .icon { font-size: 52px; }
+    .empty p { font-size: 16px; }
+
+    .segments { display: flex; flex-direction: column; gap: 16px; }
+
+    .segment {
+      display: flex;
+      gap: 16px;
+      animation: fadeIn 0.2s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .ts {
+      font-size: 11px;
+      color: #444;
+      font-family: monospace;
+      padding-top: 3px;
+      min-width: 72px;
+      flex-shrink: 0;
+    }
+
+    .text { line-height: 1.65; font-size: 15px; }
+    .interim { color: #666; font-style: italic; }
+
+    .error-bar {
+      margin: 0 24px 16px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      background: rgba(239,68,68,0.1);
+      color: #ef4444;
+      font-size: 13px;
+      display: none;
+    }
+
+    footer {
+      border-top: 1px solid #e5e5e5;
+      padding: 20px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+    }
+
+    .btn-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 28px;
+      border-radius: 999px;
+      border: none;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+
+    .btn-main:hover { opacity: 0.85; }
+
+    .btn-start { background: #111111; color: #ffffff; }
+    .btn-stop  { background: #ef4444; color: #fff; }
+
+    .btn-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .count { font-size: 12px; color: #444; }
+
+    #bottom { height: 1px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <div class="dot" id="dot"></div>
+    <h1>Live Transcript</h1>
+  </div>
+  <div class="header-actions" id="actions" style="display:none">
+    <button class="btn-ghost" onclick="copyAll()">Copy All</button>
+    <button class="btn-ghost" onclick="saveAsTxt()">Save .txt</button>
+    <button class="btn-ghost danger" onclick="clearAll()">Clear</button>
+  </div>
+</header>
+
+<main>
+  <div class="empty" id="empty">
+    <div class="icon">🎙️</div>
+    <p id="emptyMsg">Press Start to begin live transcription</p>
+  </div>
+  <div class="segments" id="segments"></div>
+  <div id="bottom"></div>
+</main>
+
+<div class="error-bar" id="errorBar"></div>
+
+<footer>
+  <button class="btn-main btn-start" id="mainBtn" onclick="toggle()">
+    <span class="btn-dot" style="background:#ef4444"></span>
+    Start Recording
+  </button>
+  <span class="count" id="count"></span>
+</footer>
+
+<script>
+  const SpeechAPI = window.SpeechRecognition || window.webkitSpeechRecognition
+
+  if (!SpeechAPI) {
+    document.getElementById('emptyMsg').textContent = '⚠️ Open this page in Google Chrome to use speech recognition.'
+  }
+
+  let recognition = null
+  let isRecording = false
+  let segmentCount = 0
+  let totalSegments = 0
+  let shouldRestart = false
+
+  function toggle() {
+    isRecording ? stop() : start()
+  }
+
+  function start() {
+    if (!SpeechAPI) return
+    shouldRestart = true
+    setError(null)
+    recognition = new SpeechAPI()
+    recognition.continuous = true
+    recognition.interimResults = true
+    recognition.lang = 'en-US'
+
+    recognition.onstart = () => {
+      isRecording = true
+      document.getElementById('dot').classList.add('active')
+      const btn = document.getElementById('mainBtn')
+      btn.className = 'btn-main btn-stop'
+      btn.innerHTML = '<span class="btn-dot" style="background:#fff;animation:pulse 1.2s infinite"></span> Stop Recording'
+      const msg = document.getElementById('emptyMsg')
+      if (msg) msg.textContent = 'Listening… start speaking'
+    }
+
+    recognition.onresult = (e) => {
+      let interim = ''
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i]
+        if (r.isFinal) {
+          const text = r[0].transcript.trim()
+          if (text) addSegment(text)
+        } else {
+          interim += r[0].transcript
+        }
+      }
+      setInterim(interim)
+    }
+
+    recognition.onerror = (e) => {
+      if (e.error === 'aborted') return
+      if (e.error === 'not-allowed') {
+        setError('Microphone access denied. Allow mic in Chrome settings and try again.')
+        shouldRestart = false
+        stopUI()
+        return
+      }
+      setError('Mic error: ' + e.error)
+    }
+
+    recognition.onend = () => {
+      setInterim('')
+      if (shouldRestart) {
+        recognition.start()
+      } else {
+        stopUI()
+      }
+    }
+
+    recognition.start()
+  }
+
+  function stop() {
+    shouldRestart = false
+    recognition?.stop()
+  }
+
+  function stopUI() {
+    isRecording = false
+    document.getElementById('dot').classList.remove('active')
+    const btn = document.getElementById('mainBtn')
+    btn.className = 'btn-main btn-start'
+    btn.innerHTML = '<span class="btn-dot" style="background:#ef4444"></span> Start Recording'
+  }
+
+  function addSegment(text) {
+    totalSegments++
+    document.getElementById('empty')?.remove()
+
+    const now = new Date()
+    const ts = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+    // Remove old interim row if exists
+    document.getElementById('interim-row')?.remove()
+
+    const seg = document.createElement('div')
+    seg.className = 'segment'
+    seg.id = 'seg-' + (segmentCount++)
+    seg.innerHTML = `<span class="ts">${ts}</span><p class="text">${escHtml(text)}</p>`
+    document.getElementById('segments').appendChild(seg)
+
+    document.getElementById('count').textContent = totalSegments + ' segment' + (totalSegments !== 1 ? 's' : '')
+    document.getElementById('actions').style.display = 'flex'
+    document.getElementById('bottom').scrollIntoView({ behavior: 'smooth' })
+  }
+
+  function setInterim(text) {
+    document.getElementById('interim-row')?.remove()
+    if (!text) return
+
+    const row = document.createElement('div')
+    row.className = 'segment'
+    row.id = 'interim-row'
+    row.innerHTML = `<span class="ts">live</span><p class="text interim">${escHtml(text)}</p>`
+    document.getElementById('segments').appendChild(row)
+    document.getElementById('bottom').scrollIntoView({ behavior: 'smooth' })
+  }
+
+  function clearAll() {
+    document.getElementById('segments').innerHTML = ''
+    totalSegments = 0
+    document.getElementById('count').textContent = ''
+    document.getElementById('actions').style.display = 'none'
+    if (!document.getElementById('empty')) {
+      const e = document.createElement('div')
+      e.className = 'empty'
+      e.id = 'empty'
+      e.innerHTML = `<div class="icon">🎙️</div><p id="emptyMsg">${isRecording ? 'Listening… start speaking' : 'Press Start to begin live transcription'}</p>`
+      document.querySelector('main').prepend(e)
+    }
+  }
+
+  function copyAll() {
+    const segs = [...document.querySelectorAll('#segments .segment:not(#interim-row) .text')]
+    navigator.clipboard.writeText(segs.map(s => s.textContent).join(' '))
+      .then(() => flashBtn('Copy All', 'Copied!'))
+  }
+
+  function saveAsTxt() {
+    const rows = [...document.querySelectorAll('#segments .segment:not(#interim-row)')]
+    const lines = rows.map(r => {
+      const ts = r.querySelector('.ts').textContent
+      const text = r.querySelector('.text').textContent
+      return `[${ts}] ${text}`
+    }).join('\n')
+    const blob = new Blob([lines], { type: 'text/plain' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'transcript-' + new Date().toISOString().slice(0,19).replace(/:/g,'-') + '.txt'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  function setError(msg) {
+    const bar = document.getElementById('errorBar')
+    if (msg) { bar.textContent = msg; bar.style.display = 'block' }
+    else bar.style.display = 'none'
+  }
+
+  function escHtml(str) {
+    return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  }
+
+  function flashBtn(orig, label) {
+    const btns = [...document.querySelectorAll('.btn-ghost')]
+    const btn = btns.find(b => b.textContent === orig)
+    if (!btn) return
+    btn.textContent = label
+    setTimeout(() => btn.textContent = orig, 1500)
+  }
+</script>
+</body>
+</html>
